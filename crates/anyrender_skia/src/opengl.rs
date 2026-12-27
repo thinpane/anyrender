@@ -205,6 +205,7 @@ impl SkiaBackend for OpenGLBackend {
         if width == 0 || height == 0 {
             return;
         }
+        self.gl_context.make_current(&self.gl_surface).unwrap();
         self.surface = Some(
             Self::create_surface(
                 width,
@@ -231,5 +232,15 @@ impl SkiaBackend for OpenGLBackend {
         surface.canvas().discard();
 
         self.surface = Some(surface);
+    }
+}
+
+impl Drop for OpenGLBackend {
+    fn drop(&mut self) {
+        // Skia deletes its objects from whichever context is current, which may belong to
+        // another window.
+        if self.gl_context.make_current(&self.gl_surface).is_err() {
+            self.gr_context.abandon();
+        }
     }
 }
