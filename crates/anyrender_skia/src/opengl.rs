@@ -24,6 +24,7 @@ pub(crate) struct OpenGLBackend {
     gl_surface: glutin::surface::Surface<WindowSurface>,
     gl_context: PossiblyCurrentContext,
     fb_info: FramebufferInfo,
+    size: (u32, u32),
 }
 
 impl OpenGLBackend {
@@ -163,7 +164,6 @@ impl OpenGLBackend {
                 width,
                 height,
                 &mut gr_context,
-                &gl_surface,
                 &gl_context,
                 &mut fb_info,
             )?),
@@ -171,6 +171,7 @@ impl OpenGLBackend {
             gl_surface,
             gl_context,
             fb_info,
+            size: (width, height),
         })
     }
 
@@ -178,16 +179,9 @@ impl OpenGLBackend {
         width: u32,
         height: u32,
         gr_context: &mut DirectContext,
-        gl_surface: &glutin::surface::Surface<WindowSurface>,
         gl_context: &PossiblyCurrentContext,
         fb_info: &mut FramebufferInfo,
     ) -> Result<Surface, BackendError> {
-        gl_surface.resize(
-            gl_context,
-            NonZeroU32::new(width).ok_or_else(|| BackendError::new("Width must be positive"))?,
-            NonZeroU32::new(height).ok_or_else(|| BackendError::new("Height must be positive"))?,
-        );
-
         let backend_render_target = skia_safe::gpu::backend_render_targets::make_gl(
             (width as i32, height as i32),
             gl_context.config().num_samples() as usize,
@@ -209,16 +203,25 @@ impl OpenGLBackend {
 
 impl SkiaBackend for OpenGLBackend {
     fn set_size(&mut self, width: u32, height: u32) {
-        if width == 0 || height == 0 {
+        let (Some(gl_width), Some(gl_height)) = (NonZeroU32::new(width), NonZeroU32::new(height))
+        else {
+            return;
+        };
+        // Mesa allocates the next buffer as soon as the context becomes current after another
+        // one, and later changes of the size only count for the buffer after that. So the size
+        // has to change first, and nothing is made current for a frame that may not be drawn.
+        if (width, height) == self.size {
             return;
         }
+        self.size = (width, height);
+        self.gl_surface
+            .resize(&self.gl_context, gl_width, gl_height);
         self.gl_context.make_current(&self.gl_surface).unwrap();
         self.surface = Some(
             Self::create_surface(
                 width,
                 height,
                 &mut self.gr_context,
-                &self.gl_surface,
                 &self.gl_context,
                 &mut self.fb_info,
             )
